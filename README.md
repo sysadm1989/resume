@@ -1,6 +1,6 @@
 # Resume
 
-Сайт-резюме + сравнение вакансии (Hugging Face API).
+Сайт-резюме + сравнение вакансии (Kimi Code API).
 
 | | |
 |--|--|
@@ -13,10 +13,10 @@
 браузер → :443 nginx → контейнер resume (образ с Docker Hub)
                               │
                               ├─ mount: ./content, ./prompts
-                              └─ /api/match → Hugging Face
+                              └─ /api/match → Kimi Code API
 ```
 
-`.env` с `HF_TOKEN` в git **не** коммитится.
+`.env` с `LLM_API_KEY` в git **не** коммитится.
 
 ---
 
@@ -73,8 +73,7 @@ nano .env
 
 ```bash
 DOCKER_IMAGE=sysadm1989/resume:latest
-HF_TOKEN=hf_...          # https://huggingface.co/settings/tokens
-                         # право: Make calls to the Inference Providers
+LLM_API_KEY=sk-...       # Kimi Code Console (нужна Kimi membership)
 DOMAIN=alexnazarov.site
 LETSENCRYPT_EMAIL=alexnazarov89@yandex.ru
 ```
@@ -140,7 +139,7 @@ SKIP_IMAGE=1 ./scripts/update.sh
 ## Локально
 
 ```bash
-cp .env.example .env    # HF_TOKEN=...
+cp .env.example .env    # LLM_API_KEY=...
 npm install && npm start
 # или
 docker compose up -d --build
@@ -158,11 +157,15 @@ npm run smoke
 | Переменная | Зачем |
 |------------|--------|
 | `DOCKER_IMAGE` | образ, по умолчанию `sysadm1989/resume:latest` |
-| `HF_TOKEN` | токен Hugging Face (match) |
-| `HF_API_BASE` | `https://router.huggingface.co/v1` |
-| `HF_MODEL` | модель chat |
+| `LLM_API_KEY` | API-ключ Kimi (Kimi Code Console, membership) |
+| `LLM_API_BASE` | `https://api.kimi.ai/coding/v1` (в Китае `https://api.kimi.com/coding/v1`) |
+| `LLM_MODEL` | модель chat, по умолчанию `kimi-for-coding` |
 | `LLM_TIMEOUT_MS` | таймаут match |
+| `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` | лимит `/api/match` с одного IP (по умолчанию 10/час) |
+| `MATCH_CACHE_TTL_MS` / `MATCH_CACHE_MAX` | кэш результатов match по хешу вакансии |
 | `DOMAIN` / `LETSENCRYPT_EMAIL` | SSL |
+
+Легаси-провайдер Hugging Face (`HF_TOKEN`/`HF_API_BASE`/`HF_MODEL`) по-прежнему поддерживается.
 
 ---
 
@@ -181,7 +184,7 @@ npm run smoke
 
 | Симптом | Действие |
 |---------|----------|
-| `llmOk: false` | `HF_TOKEN` в `.env` |
+| `llmOk: false` | `LLM_API_KEY` в `.env` |
 | pull denied | `docker login` на сервере или сделайте репозиторий public |
 | 502 | `curl -s http://127.0.0.1:8787/api/health`, `docker compose logs -f resume` |
 | certbot | DNS, 80/443, `nginx -t` |

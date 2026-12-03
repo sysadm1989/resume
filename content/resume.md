@@ -46,8 +46,8 @@
 
 ### CI/CD & Automation
 
-- GitLab / **GitLab CI Components**: единые шаблоны/компоненты (prepare → test → **Kaniko** → SCA → deploy Argo CD)
-- Сборка образов Kaniko; публикация в Nexus / Yandex Container Registry
+- GitLab / **GitLab CI Components**: единые шаблоны/компоненты (prepare → test → **BuildKit** → SCA → deploy Argo CD)
+- Сборка образов BuildKit; публикация в Nexus / Yandex Container Registry
 - Ansible / AWX, IaC; **Vault IaC** (KV mounts, policies, FreeIPA/LDAP/OIDC groups из state YAML)
 - HA PostgreSQL: **Patroni** + etcd + PostgreSQL
 - Python / Django (IDP: git flow, релиз-манифест), интеграция REST API
@@ -105,7 +105,7 @@
 - **Vault** как коммунальный сервис секретов: KV, политики, выдача credentials; интеграция в поды через Deckhouse Secrets Store CSI.
 - **Vault IaC**: декларативный доступ (state YAML) → policies + FreeIPA/LDAP/OIDC groups, без ручной настройки в UI.
 - Единый **RBAC по всем системам** платформы: Keycloak / FreeIPA → Kubernetes, GitLab, Vault, AWX.
-- Единые **GitLab CI Components** для команд: prepare → test → Kaniko → SCA → deploy в Argo CD.
+- Единые **GitLab CI Components** для команд: prepare → test → BuildKit → SCA → deploy в Argo CD.
 - Наставничество и руководство командой инженеров: обучение Kubernetes, CI/CD, IaC.
 - Развитие и сопровождение коммунальных сервисов: Kubernetes, Vault, Nexus, AWX, Keycloak, GitLab, Sentry.
 - Настройка и администрирование **Qdrant** (векторная БД): развёртывание, коллекции, персистентность, бэкапы и эксплуатация как платформенного сервиса.
@@ -163,7 +163,7 @@
 
 ## Дополнительно обо мне
 
-- Выстроил и ввёл в эксплуатацию **полную платформу DevOps**: Kubernetes, GitOps (Argo CD), **GitLab CI Components** + Kaniko, IaC, **Vault** (+ CSI в поды), **Keycloak/FreeIPA**, IDP — единый контур для продуктовых команд.
+- Выстроил и ввёл в эксплуатацию **полную платформу DevOps**: Kubernetes, GitOps (Argo CD), **GitLab CI Components** + BuildKit, IaC, **Vault** (+ CSI в поды), **Keycloak/FreeIPA**, IDP — единый контур для продуктовых команд.
 - Внедряю **GitOps под ключ**: bootstrap кластера (**Deckhouse** или ванильный Kubernetes), Argo CD, **Helm**-шаблоны приложений (canary, VPA), политики и изменения через merge request.
 - Эксплуатирую **Qdrant** как векторное хранилище; тестировал **RAG** над корпоративной wiki (чанкинг документации → эмбеддинги → семантический поиск, проверка релевантности ответов с цитированием источников).
 - Опыт разработки на Django и интеграции REST API; написание оператора для Kubernetes (**Kopf** / Ansible Operator): namespace-as-code (RBAC, quotas, NetworkPolicy).
@@ -178,7 +178,7 @@
 ## Стек (кратко)
 
 `Kubernetes` `Deckhouse` `Helm` `Istio` `Cilium` `Capsule` `Tetragon` `cri-o` `Argo CD`  
-`GitLab CI` `Kaniko` `OpenTelemetry` `VictoriaMetrics` `VictoriaLogs` `Vector` `ELK`  
+`GitLab CI` `BuildKit` `OpenTelemetry` `VictoriaMetrics` `VictoriaLogs` `Vector` `ELK`  
 `Ansible` `AWX` `Molecule` `Vault` `Keycloak` `FreeIPA` `Nexus` `Patroni` `Sentry`  
 `Qdrant` `SeaweedFS` `PowerDNS` `MetalLB` `cert-manager` `Linstor` `Kyverno` `Velero` `External Secrets` `Yandex Cloud`  
 `DefectDojo` `Trivy` `Semgrep` `Betterleaks` `Sonar`  

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * Static resume site + vacancy match via Hugging Face Inference API.
+ * Static resume site + vacancy match via LLM API (Kimi Platform by default).
  * Docker: mount repo → node image (no app build).
  */
 import express from "express";
 import multer from "multer";
 import { access, readFile } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFParse } from "pdf-parse";
@@ -41,11 +42,98 @@ const PHOTO_MIME = {
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "0.0.0.0";
-const HF_TOKEN = String(process.env.HF_TOKEN || "").trim();
-const HF_API_BASE = String(process.env.HF_API_BASE || "https://router.huggingface.co/v1").replace(/\/$/, "");
-const HF_MODEL = process.env.HF_MODEL || "Qwen/Qwen2.5-7B-Instruct:cheapest";
+// Primary provider: Kimi Code API (OpenAI-compatible). Legacy HF_* env still works.
+const LLM_PROVIDER =
+  process.env.LLM_PROVIDER ||
+  (process.env.LLM_API_KEY || !process.env.HF_TOKEN ? "kimi" : "huggingface");
+const IS_HF = LLM_PROVIDER === "huggingface";
+const LLM_LABEL = IS_HF ? "Hugging Face" : "Kimi";
+const LLM_API_KEY = String(
+  process.env.LLM_API_KEY || (IS_HF ? process.env.HF_TOKEN : "") || ""
+).trim();
+const LLM_API_BASE = String(
+  process.env.LLM_API_BASE ||
+    (IS_HF ? process.env.HF_API_BASE : null) ||
+    "https://api.kimi.ai/coding/v1"
+).replace(/\/$/, "");
+const LLM_MODEL =
+  process.env.LLM_MODEL ||
+  (IS_HF ? process.env.HF_MODEL : null) ||
+  "kimi-for-coding";
+const LLM_KEY_ENV = IS_HF ? "HF_TOKEN" : "LLM_API_KEY";
+const LLM_KEY_HINT = IS_HF
+  ? "Задайте HF_TOKEN в .env (https://huggingface.co/settings/tokens, Inference Providers)"
+  : "Задайте LLM_API_KEY в .env (API Key из Kimi Code Console, нужна membership)";
 const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 120_000);
 const MAX_VACANCY_CHARS = Number(process.env.MAX_VACANCY_CHARS || 80_000);
+// kimi-for-coding принимает только temperature=1
+const LLM_TEMPERATURE = Number(process.env.LLM_TEMPERATURE || (IS_HF ? 0.2 : 1));
+
+// Защита публичного /api/match от выжигания LLM-квоты
+const RATE_LIMIT_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS || 3_600_000);
+const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX || 10);
+const MATCH_CACHE_TTL_MS = Number(process.env.MATCH_CACHE_TTL_MS || 86_400_000);
+const MATCH_CACHE_MAX = Number(process.env.MATCH_CACHE_MAX || 100);
+
+const rateBuckets = new Map(); // ip -> [ts]
+const matchCache = new Map(); // hash -> { ts, result }
+
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const from = now - RATE_LIMIT_WINDOW_MS;
+  const arr = (rateBuckets.get(ip) || []).filter((t) => t > from);
+  if (arr.length >= RATE_LIMIT_MAX) {
+    rateBuckets.set(ip, arr);
+    return { ok: false, retryAfterSec: Math.ceil((arr[0] + RATE_LIMIT_WINDOW_MS - now) / 1000) };
+  }
+  arr.push(now);
+  rateBuckets.set(ip, arr);
+  if (rateBuckets.size > 5000) {
+    for (const [key, times] of rateBuckets) {
+      if (!times.length || times[times.length - 1] < from) rateBuckets.delete(key);
+    }
+  }
+  return { ok: true };
+}
+
+function cacheKey(vacancy) {
+  return createHash("sha256").update(vacancy.trim().toLowerCase()).digest("hex");
+}
+
+function getCached(key) {
+  const entry = matchCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > MATCH_CACHE_TTL_MS) {
+    matchCache.delete(key);
+    return null;
+  }
+  return entry.result;
+}
+
+function setCached(key, result) {
+  if (matchCache.size >= MATCH_CACHE_MAX) {
+    matchCache.delete(matchCache.keys().next().value);
+  }
+  matchCache.set(key, { ts: Date.now(), result });
+}
+
+function startSse(res) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  res.write(": connected\n\n");
+  return {
+    send(event, data) {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    },
+    end() {
+      res.end();
+    },
+  };
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -62,8 +150,8 @@ app.get("/api/health", async (_req, res) => {
   res.json({
     ok: true,
     service: "resume-match",
-    provider: "huggingface",
-    model: HF_MODEL,
+    provider: LLM_PROVIDER,
+    model: LLM_MODEL,
     llmOk: llm.ok,
     llmError: llm.ok ? null : llm.error,
   });
@@ -74,13 +162,11 @@ app.get("/api/llm", async (_req, res) => {
   const status = llm.ok ? 200 : 503;
   res.status(status).json({
     ok: llm.ok,
-    provider: "huggingface",
-    model: HF_MODEL,
-    apiBase: HF_API_BASE,
+    provider: LLM_PROVIDER,
+    model: LLM_MODEL,
+    apiBase: LLM_API_BASE,
     error: llm.ok ? null : llm.error,
-    hint: llm.ok
-      ? null
-      : "Задайте HF_TOKEN в .env (https://huggingface.co/settings/tokens, Inference Providers)",
+    hint: llm.ok ? null : LLM_KEY_HINT,
   });
 });
 
@@ -141,16 +227,65 @@ app.get("/api/photo/meta", async (_req, res) => {
 
 app.post("/api/match", upload.single("pdf"), async (req, res) => {
   const started = Date.now();
+  const wantsStream = String(req.headers.accept || "").includes("text/event-stream");
+  const sse = wantsStream ? startSse(res) : null;
+
+  const fail = (payload, httpStatus) => {
+    const body = {
+      model: LLM_MODEL,
+      provider: LLM_PROVIDER,
+      elapsedMs: Date.now() - started,
+      ...payload,
+    };
+    if (sse) {
+      sse.send("error", body);
+      sse.end();
+    } else {
+      res.status(httpStatus).json(body);
+    }
+  };
+
   try {
+    // honeypot: боты заполняют скрытое поле, люди его не видят
+    if (String(req.body?.company || "").trim()) {
+      return fail({ error: "Запрос отклонён", code: "honeypot" }, 400);
+    }
+
     const vacancy = await resolveVacancy(req);
     if (!vacancy.trim()) {
-      return res.status(400).json({ error: "Пустая вакансия: нужен text, url или pdf" });
+      return fail({ error: "Пустая вакансия: нужен text, url или pdf", code: "vacancy_empty" }, 400);
     }
     if (vacancy.length > MAX_VACANCY_CHARS) {
-      return res.status(400).json({
+      return fail({
         error: `Вакансия слишком длинная (${vacancy.length} > ${MAX_VACANCY_CHARS} символов)`,
-      });
+        code: "vacancy_too_long",
+      }, 400);
     }
+
+    const key = cacheKey(vacancy);
+    const cached = getCached(key);
+    if (cached) {
+      const payload = { ...cached, cached: true, elapsedMs: Date.now() - started };
+      if (sse) {
+        sse.send("result", payload);
+        sse.end();
+      } else {
+        res.json(payload);
+      }
+      return;
+    }
+
+    const rl = checkRateLimit(req.ip || req.socket.remoteAddress || "unknown");
+    if (!rl.ok) {
+      return fail({
+        error: "Слишком много запросов на сравнение",
+        code: "rate_limit",
+        hint: `Лимит ${RATE_LIMIT_MAX} запросов в час с одного адреса. Повторите через ~${Math.ceil(rl.retryAfterSec / 60)} мин.`,
+        retryAfterSec: rl.retryAfterSec,
+      }, 429);
+    }
+
+    sse?.send("status", { stage: "prepare", message: "Читаю резюме и промпт…" });
 
     const resume = await readFile(RESUME_MD, "utf8");
     const promptTpl = await readFile(PROMPT_MD, "utf8");
@@ -164,25 +299,38 @@ app.post("/api/match", upload.single("pdf"), async (req, res) => {
       vacancy.trim(),
     ].join("\n");
 
-    const raw = await runLlm(message);
+    sse?.send("status", { stage: "llm", message: "Запрос к модели…" });
+
+    const raw = sse
+      ? await runLlmStream(message, (_delta, total) => sse.send("delta", { chars: total }))
+      : await runLlm(message);
+
     const parsed = extractJson(raw);
-    parsed.model = HF_MODEL;
-    parsed.provider = "huggingface";
+    parsed.model = LLM_MODEL;
+    parsed.provider = LLM_PROVIDER;
     parsed.elapsedMs = Date.now() - started;
     parsed.vacancyChars = vacancy.length;
-    return res.json(parsed);
+    setCached(key, parsed);
+
+    if (sse) {
+      sse.send("result", parsed);
+      sse.end();
+    } else {
+      res.json(parsed);
+    }
+    return;
   } catch (err) {
     console.error("[match]", err);
     const classified = classifyMatchError(err);
-    return res.status(classified.status).json({
-      error: classified.error,
-      code: classified.code,
-      hint: classified.hint,
-      detail: classified.detail || undefined,
-      model: HF_MODEL,
-      provider: "huggingface",
-      elapsedMs: Date.now() - started,
-    });
+    return fail(
+      {
+        error: classified.error,
+        code: classified.code,
+        hint: classified.hint,
+        detail: classified.detail || undefined,
+      },
+      classified.status
+    );
   }
 });
 
@@ -388,13 +536,19 @@ function htmlToText(html) {
 }
 
 function probeLlm() {
-  if (!HF_TOKEN || /^hf_x+$/i.test(HF_TOKEN) || HF_TOKEN.includes("xxxxxxxx")) {
+  if (isPlaceholderKey(LLM_API_KEY)) {
     return Promise.resolve({
       ok: false,
-      error: "HF_TOKEN не задан или это заглушка из .env.example",
+      error: `${LLM_KEY_ENV} не задан или это заглушка из .env.example`,
     });
   }
   return Promise.resolve({ ok: true });
+}
+
+function isPlaceholderKey(key) {
+  return (
+    !key || key.includes("xxxxxxxx") || /^(hf_|sk-)x+$/i.test(key)
+  );
 }
 
 function classifyMatchError(err) {
@@ -436,27 +590,30 @@ function classifyMatchError(err) {
       status: 504,
       code: "llm_timeout",
       error: "Модель не ответила вовремя",
-      hint: `Увеличьте LLM_TIMEOUT_MS или смените HF_MODEL (сейчас ${HF_MODEL})`,
+      hint: `Увеличьте LLM_TIMEOUT_MS или смените LLM_MODEL (сейчас ${LLM_MODEL})`,
       detail: raw,
     };
   }
 
-  if (/hf_token|заглушка|не задан/i.test(raw)) {
+  if (/api_key|hf_token|заглушка|не задан/i.test(raw)) {
     return {
       status: 503,
       code: "llm_auth",
-      error: "Нет токена Hugging Face",
-      hint: "В .env укажите HF_TOKEN с https://huggingface.co/settings/tokens (Inference Providers)",
+      error: `Нет API-ключа ${LLM_LABEL}`,
+      hint: LLM_KEY_HINT,
       detail: raw,
     };
   }
 
-  if (/401|403|unauthorized|invalid.*token/i.test(lower)) {
+  if (/401|403|unauthorized|invalid.*(token|key)/i.test(lower)) {
     return {
       status: 503,
       code: "llm_auth",
-      error: "Токен Hugging Face отклонён",
-      hint: "Проверьте HF_TOKEN и право Make calls to Inference Providers",
+      error: `API-ключ ${LLM_LABEL} отклонён`,
+      hint:
+        LLM_PROVIDER === "huggingface"
+          ? "Проверьте HF_TOKEN и право Make calls to Inference Providers"
+          : "Проверьте LLM_API_KEY (Kimi Code Console)",
       detail: raw,
     };
   }
@@ -465,18 +622,21 @@ function classifyMatchError(err) {
     return {
       status: 503,
       code: "llm_model",
-      error: `Модель недоступна: ${HF_MODEL}`,
-      hint: "Смените HF_MODEL в .env",
+      error: `Модель недоступна: ${LLM_MODEL}`,
+      hint: "Смените LLM_MODEL в .env",
       detail: raw,
     };
   }
 
-  if (/429|rate limit|quota|payment|credits/i.test(lower)) {
+  if (/429|rate limit|quota|payment|credits|balance|insufficient/i.test(lower)) {
     return {
       status: 429,
       code: "llm_quota",
-      error: "Лимит Hugging Face исчерпан",
-      hint: "Подождите или смените модель / тариф HF",
+      error: `Лимит ${LLM_LABEL} исчерпан`,
+      hint:
+        LLM_PROVIDER === "huggingface"
+          ? "Подождите или смените модель / тариф HF"
+          : "Подождите обновления квоты membership или смените LLM_MODEL",
       detail: raw,
     };
   }
@@ -486,7 +646,7 @@ function classifyMatchError(err) {
       status: 502,
       code: "llm_empty",
       error: "Модель вернула пустой ответ",
-      hint: "Повторите запрос или смените HF_MODEL",
+      hint: "Повторите запрос или смените LLM_MODEL",
       detail: raw,
     };
   }
@@ -501,11 +661,11 @@ function classifyMatchError(err) {
     };
   }
 
-  if (/huggingface|hf api|router\.huggingface/i.test(raw)) {
+  if (/huggingface|hf api|router\.huggingface|moonshot|kimi/i.test(raw)) {
     return {
       status: 502,
       code: "llm_failed",
-      error: "Hugging Face API не выполнил сравнение",
+      error: `${LLM_LABEL} API не выполнил сравнение`,
       hint: "Смотрите docker compose logs -f resume",
       detail: raw,
     };
@@ -521,23 +681,23 @@ function classifyMatchError(err) {
 }
 
 async function runLlm(message) {
-  if (!HF_TOKEN || /^hf_x+$/i.test(HF_TOKEN) || HF_TOKEN.includes("xxxxxxxx")) {
-    throw new Error("HF_TOKEN не задан");
+  if (isPlaceholderKey(LLM_API_KEY)) {
+    throw new Error(`${LLM_KEY_ENV} не задан`);
   }
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), LLM_TIMEOUT_MS);
 
   try {
-    const res = await fetch(`${HF_API_BASE}/chat/completions`, {
+    const res = await fetch(`${LLM_API_BASE}/chat/completions`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${HF_TOKEN}`,
+        Authorization: `Bearer ${LLM_API_KEY}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: HF_MODEL,
-        temperature: 0.2,
+        model: LLM_MODEL,
+        temperature: LLM_TEMPERATURE,
         max_tokens: 4096,
         messages: [
           {
@@ -556,7 +716,7 @@ async function runLlm(message) {
     try {
       data = JSON.parse(text);
     } catch {
-      throw new Error(`HF API HTTP ${res.status}: ${text.slice(0, 400)}`);
+      throw new Error(`LLM API HTTP ${res.status}: ${text.slice(0, 400)}`);
     }
 
     if (!res.ok) {
@@ -565,7 +725,7 @@ async function runLlm(message) {
         data?.error ||
         data?.message ||
         text.slice(0, 400);
-      throw new Error(`HF API HTTP ${res.status}: ${msg}`);
+      throw new Error(`LLM API HTTP ${res.status}: ${msg}`);
     }
 
     const content = data?.choices?.[0]?.message?.content;
@@ -573,6 +733,96 @@ async function runLlm(message) {
       throw new Error("Модель вернула пустой ответ");
     }
     return String(content);
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error(`LLM timeout after ${LLM_TIMEOUT_MS}ms`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runLlmStream(message, onDelta) {
+  if (isPlaceholderKey(LLM_API_KEY)) {
+    throw new Error(`${LLM_KEY_ENV} не задан`);
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), LLM_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(`${LLM_API_BASE}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${LLM_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: LLM_MODEL,
+        temperature: LLM_TEMPERATURE,
+        max_tokens: 4096,
+        stream: true,
+        messages: [
+          {
+            role: "system",
+            content:
+              "Ты отвечаешь только одним валидным JSON-объектом. Без markdown, без пояснений до/после JSON.",
+          },
+          { role: "user", content: message },
+        ],
+      }),
+      signal: ctrl.signal,
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      let msg = text.slice(0, 400);
+      try {
+        const data = JSON.parse(text);
+        msg = data?.error?.message || data?.error || data?.message || msg;
+      } catch {
+        // оставляем сырой текст
+      }
+      throw new Error(`LLM API HTTP ${res.status}: ${msg}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let content = "";
+    let finished = false;
+
+    while (!finished) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith("data:")) continue;
+        const data = t.slice(5).trim();
+        if (data === "[DONE]") {
+          finished = true;
+          break;
+        }
+        try {
+          const json = JSON.parse(data);
+          const delta = json?.choices?.[0]?.delta?.content;
+          if (delta) {
+            content += delta;
+            onDelta(delta, content.length);
+          }
+          if (json?.choices?.[0]?.finish_reason === "stop") finished = true;
+        } catch {
+          // частичная строка — пропускаем
+        }
+      }
+    }
+
+    if (!content.trim()) throw new Error("Модель вернула пустой ответ");
+    return content;
   } catch (err) {
     if (err?.name === "AbortError") {
       throw new Error(`LLM timeout after ${LLM_TIMEOUT_MS}ms`);
@@ -607,6 +857,6 @@ function extractJson(blob) {
 
 app.listen(PORT, HOST, () => {
   console.log(`[resume] http://${HOST}:${PORT}`);
-  console.log(`[resume] provider=huggingface model=${HF_MODEL}`);
+  console.log(`[resume] provider=${LLM_PROVIDER} model=${LLM_MODEL} base=${LLM_API_BASE}`);
   console.log(`[resume] source=${RESUME_MD}`);
 });

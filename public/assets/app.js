@@ -11,13 +11,14 @@ const CANDIDATE_CONTACTS = {
 
 const CHIPS = [
   "Kubernetes", "Argo CD", "GitOps", "Deckhouse",
-  "Helm", "OpenTelemetry", "VictoriaMetrics", "GitLab CI", "Kaniko",
+  "Helm", "OpenTelemetry", "VictoriaMetrics", "GitLab CI", "BuildKit",
   "Keycloak", "Vault", "FreeIPA", "Qdrant", "SeaweedFS", "PowerDNS", "Istio", "Capsule", "Tetragon",
   "Ansible", "AWX", "Yandex Cloud",
+  "Temporal", "DefectDojo", "Trivy", "Semgrep", "Sonar",
 ];
 
 const EYEBROW_LINES = [
-  "Tech Lead DevOps · Kubernetes · GitOps",
+  "Head of Platform Engineering · Kubernetes · GitOps",
   "Vanilla K8s и Deckhouse",
   "Argo CD · полный GitOps bootstrap",
   "Keycloak · SSO для команд",
@@ -25,21 +26,23 @@ const EYEBROW_LINES = [
   "RBAC · единый доступ по системам",
   "Platform · CI/CD · IDP",
   "Microservices · mesh · observability",
+  "DevSecOps · Trivy · Semgrep · DefectDojo",
+  "Temporal · IDP-портал разработчика",
 ];
 
-/** Логи по реальному spring-ci: prepare → sca → kaniko → deploy-argocd */
+/** Логи по реальному spring-ci: prepare → sca → buildkit → deploy-argocd */
 const PIPELINE_BEATS = [
   {
     stage: 0,
     status: "prepare · cicd/",
     ns: "develop",
-    log: "prepare · envsubst → cicd/argocd-application.yaml · Dockerfile.kaniko",
+    log: "prepare · envsubst → cicd/argocd-application.yaml · Dockerfile.buildkit",
   },
   {
     stage: 1,
-    status: "kaniko · building",
+    status: "buildkit · building",
     ns: "develop",
-    log: "kaniko · push payment-registry/platform-api:0.12.4.0 · digest sha256:a1…",
+    log: "buildkit · push payment-registry/platform-api:0.12.4.0 · digest sha256:a1…",
   },
   {
     stage: 2,
@@ -109,6 +112,7 @@ async function loadResume() {
     const md = await res.text();
     el.innerHTML = marked.parse(md);
     decorateMarkdown(el);
+    buildResumeToc(el);
 
     const lines = md.split("\n");
     const h1 = lines.find((l) => l.startsWith("# "))?.replace(/^#\s+/, "");
@@ -118,7 +122,7 @@ async function loadResume() {
       ?.trim();
     if (h1) {
       $("#hero-name").textContent = h1;
-      document.title = `${h1} — Tech Lead DevOps`;
+      document.title = `${h1} — Head of Platform Engineering`;
       $("#hero-photo-img")?.setAttribute("alt", `Фото: ${h1}`);
     }
     if (role) $("#hero-role").textContent = role;
@@ -298,7 +302,7 @@ async function checkMatchReady() {
     setMatchAlert(true, {
       title: "Сравнение временно недоступно",
       message: data.llmError || "Сервис оценки соответствия сейчас не отвечает.",
-      hint: "Проверьте HF_TOKEN в .env. Резюме можно читать и скачать PDF.",
+      hint: "Проверьте LLM_API_KEY в .env. Резюме можно читать и скачать PDF.",
     });
     return false;
   } catch {
@@ -320,18 +324,28 @@ const MATCH_ERROR_COPY = {
   },
   llm_auth: {
     title: "Сравнение недоступно",
-    message: "Нет доступа к модели (токен Hugging Face).",
-    hint: "Администратору: задайте HF_TOKEN в .env. Резюме можно скачать PDF.",
+    message: "Нет доступа к модели (API-ключ Kimi).",
+    hint: "Администратору: задайте LLM_API_KEY в .env. Резюме можно скачать PDF.",
   },
   llm_model: {
     title: "Сравнение недоступно",
     message: "Выбранная модель временно недоступна.",
-    hint: "Попробуйте позже или смените HF_MODEL.",
+    hint: "Попробуйте позже или смените LLM_MODEL.",
   },
   llm_quota: {
     title: "Лимит запросов",
-    message: "Исчерпан бесплатный лимит Hugging Face.",
-    hint: "Подождите и повторите позже.",
+    message: "Исчерпана квота Kimi membership.",
+    hint: "Подождите обновления квоты и повторите позже.",
+  },
+  rate_limit: {
+    title: "Слишком много запросов",
+    message: "С одного адреса допускается не больше 10 сравнений в час.",
+    hint: "Повторите позже. Резюме и PDF доступны без ограничений.",
+  },
+  honeypot: {
+    title: "Запрос отклонён",
+    message: "Похоже на автоматический запрос.",
+    hint: "Если вы человек — обновите страницу и повторите.",
   },
   llm_empty: {
     title: "Не удалось получить результат",
@@ -408,6 +422,7 @@ function renderMatch(data) {
       <div class="score-ring" data-score="${score}" style="--p:0">0</div>
       <div>
         <span class="verdict ${escapeHtml(data.verdict || "")}">${escapeHtml(data.verdict || "unknown")}</span>
+        <button type="button" class="btn-copy" id="btn-copy-report">Скопировать отчёт</button>
         <p>${escapeHtml(data.summary || "")}</p>
         <p><strong>Рекомендация:</strong> ${escapeHtml(data.recommendation || "—")}</p>
       </div>
@@ -436,10 +451,100 @@ function renderMatch(data) {
     </div>
   `;
   animateScoreRing(root.querySelector(".score-ring"), score);
+  const copyBtn = root.querySelector("#btn-copy-report");
+  copyBtn?.addEventListener("click", () => copyMatchReport(data, copyBtn));
   root.scrollIntoView({ behavior: "smooth", block: "start" });
   if (score > CONTACT_SCORE_THRESHOLD) {
     window.setTimeout(() => openContactModal(score), prefersReducedMotion() ? 0 : 700);
   }
+}
+
+function buildMatchReport(data) {
+  const lines = [];
+  lines.push(`Соответствие вакансии: ${data.score}/100 (${data.verdict || "—"})`);
+  if (data.summary) lines.push("", `Сводка: ${data.summary}`);
+  if (data.recommendation) lines.push(`Рекомендация: ${data.recommendation}`);
+  const matched = Array.isArray(data.matched) ? data.matched : [];
+  if (matched.length) {
+    lines.push("", "Совпадения:");
+    matched.forEach((m) => lines.push(`- ${m.requirement} — ${m.evidence}`));
+  }
+  const gaps = Array.isArray(data.gaps) ? data.gaps : [];
+  if (gaps.length) {
+    lines.push("", "Пробелы:");
+    gaps.forEach((g) => lines.push(`- ${g.requirement}${g.severity ? ` [${g.severity}]` : ""} — ${g.note}`));
+  }
+  const extras = Array.isArray(data.overqualified_or_extra) ? data.overqualified_or_extra : [];
+  if (extras.length) {
+    lines.push("", "Сверх вакансии:");
+    extras.forEach((x) => lines.push(`- ${x}`));
+  }
+  const focus = Array.isArray(data.interview_focus) ? data.interview_focus : [];
+  if (focus.length) {
+    lines.push("", "Фокус интервью:");
+    focus.forEach((x) => lines.push(`- ${x}`));
+  }
+  lines.push("", `Источник: ${location.origin} · модель ${data.model || "—"}`);
+  return lines.join("\n");
+}
+
+async function copyMatchReport(data, btn) {
+  const text = buildMatchReport(data);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  const prev = btn.textContent;
+  btn.textContent = "Скопировано ✓";
+  btn.classList.add("is-copied");
+  window.setTimeout(() => {
+    btn.textContent = prev;
+    btn.classList.remove("is-copied");
+  }, 1600);
+}
+
+function buildResumeToc(container) {
+  const panel = $("#resume");
+  if (!panel) return;
+  panel.querySelector(".resume-toc")?.remove();
+  const h2s = [...container.querySelectorAll("h2")];
+  if (h2s.length < 3) return;
+
+  const nav = document.createElement("nav");
+  nav.className = "resume-toc";
+  nav.setAttribute("aria-label", "Секции резюме");
+  h2s.forEach((h2, i) => {
+    const id = `resume-sec-${i}`;
+    h2.id = id;
+    const a = document.createElement("a");
+    a.href = `#${id}`;
+    a.textContent = h2.textContent;
+    nav.appendChild(a);
+  });
+  panel.insertBefore(nav, container);
+
+  const links = [...nav.querySelectorAll("a")];
+  const spy = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          links.forEach((l) =>
+            l.classList.toggle("is-active", l.getAttribute("href") === `#${entry.target.id}`)
+          );
+        }
+      }
+    },
+    { rootMargin: "-25% 0px -65% 0px" }
+  );
+  h2s.forEach((h2) => spy.observe(h2));
 }
 
 function decorateMarkdown(container) {
@@ -494,7 +599,7 @@ function setupScrollReveal() {
         }
       }
     },
-    { rootMargin: "0px 0px -8% 0px", threshold: 0.08 }
+    { rootMargin: "0px 0px -10% 0px", threshold: 0 }
   );
   items.forEach((el) => {
     if (!el.classList.contains("in")) io.observe(el);
@@ -1437,54 +1542,106 @@ async function runMatch() {
   const clientTimeoutMs = 190_000;
   const timer = window.setTimeout(() => ctrl.abort(), clientTimeoutMs);
 
+  const failWith = (data, httpStatus) => {
+    const info = humanizeMatchFailure(data, httpStatus);
+    setBusy(false, info.message, "error");
+    showMatchError(info);
+    if (["llm_auth", "llm_model", "llm_quota"].includes(info.code)) {
+      setMatchBadge("is-down", "Сравнение недоступно");
+      setMatchAlert(true, { ...info, lock: true });
+    } else if (["llm_timeout", "llm_failed", "llm_empty", "llm_bad_json"].includes(info.code)) {
+      setMatchBadge("is-down", "Сбой сравнения");
+      setMatchAlert(true, { ...info, lock: false });
+    }
+  };
+
   try {
     setBusy(true, "Сравниваю вакансию с профилем кандидата…");
 
+    const honeypot = $("#hp-company")?.value || "";
     let res;
     if (tab === "pdf") {
       const file = $("#vacancy-pdf").files?.[0];
       if (!file) throw Object.assign(new Error("Выберите PDF"), { code: "validation" });
       const fd = new FormData();
       fd.append("pdf", file);
-      res = await fetch("/api/match", { method: "POST", body: fd, signal: ctrl.signal });
+      fd.append("company", honeypot);
+      res = await fetch("/api/match", {
+        method: "POST",
+        headers: { Accept: "text/event-stream" },
+        body: fd,
+        signal: ctrl.signal,
+      });
     } else {
       const body = tab === "url"
         ? { url: $("#vacancy-url").value.trim() }
         : { text: $("#vacancy-text").value.trim() };
       if (tab === "url" && !body.url) throw Object.assign(new Error("Укажите URL"), { code: "validation" });
       if (tab === "text" && !body.text) throw Object.assign(new Error("Вставьте текст вакансии"), { code: "validation" });
+      body.company = honeypot;
       res = await fetch("/api/match", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
         body: JSON.stringify(body),
         signal: ctrl.signal,
       });
     }
 
-    let data = {};
-    try {
-      data = await res.json();
-    } catch {
-      data = { code: "match_failed", error: `HTTP ${res.status}` };
-    }
+    const ctype = res.headers.get("content-type") || "";
 
-    if (!res.ok) {
-      const info = humanizeMatchFailure(data, res.status);
-      setBusy(false, info.message, "error");
-      showMatchError(info);
-      if (["llm_auth", "llm_model", "llm_quota"].includes(info.code)) {
-        setMatchBadge("is-down", "Сравнение недоступно");
-        setMatchAlert(true, { ...info, lock: true });
-      } else if (["llm_timeout", "llm_failed", "llm_empty", "llm_bad_json"].includes(info.code)) {
-        setMatchBadge("is-down", "Сбой сравнения");
-        setMatchAlert(true, { ...info, lock: false });
+    if (!ctype.includes("text/event-stream")) {
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = { code: "match_failed", error: `HTTP ${res.status}` };
       }
+      if (!res.ok) {
+        failWith(data, res.status);
+        return;
+      }
+      renderMatch(data);
+      const ms = data.elapsedMs ? ` · ${data.elapsedMs}ms` : "";
+      setBusy(false, `Готово: соответствие кандидата и вакансии${ms}`, "ok");
       return;
     }
 
-    renderMatch(data);
-    const ms = data.elapsedMs ? ` · ${data.elapsedMs}ms` : "";
-    setBusy(false, `Готово: соответствие кандидата и вакансии${ms}`, "ok");
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let finished = false;
+
+    while (!finished) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split("\n\n");
+      buf = parts.pop();
+      for (const part of parts) {
+        const ev = parseSseEvent(part);
+        if (!ev) continue;
+        if (ev.event === "status") {
+          setBusy(true, ev.data.message || "Обработка…");
+        } else if (ev.event === "delta") {
+          setBusy(true, `Модель генерирует отчёт… ${ev.data.chars || 0} симв.`);
+        } else if (ev.event === "result") {
+          finished = true;
+          renderMatch(ev.data);
+          const ms = ev.data.elapsedMs ? ` · ${ev.data.elapsedMs}ms` : "";
+          const cached = ev.data.cached ? " (из кэша)" : "";
+          setBusy(false, `Готово: соответствие кандидата и вакансии${cached}${ms}`, "ok");
+        } else if (ev.event === "error") {
+          finished = true;
+          failWith(ev.data, res.status);
+        }
+      }
+    }
+
+    if (!finished) {
+      const info = { ...MATCH_ERROR_COPY.network, code: "network" };
+      setBusy(false, info.message, "error");
+      showMatchError(info);
+    }
   } catch (err) {
     if (err?.code === "validation") {
       setBusy(false, err.message, "error");
@@ -1502,6 +1659,21 @@ async function runMatch() {
     showMatchError(info);
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+function parseSseEvent(part) {
+  let event = "message";
+  const dataLines = [];
+  for (const line of part.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+  }
+  if (!dataLines.length) return null;
+  try {
+    return { event, data: JSON.parse(dataLines.join("\n")) };
+  } catch {
+    return null;
   }
 }
 
