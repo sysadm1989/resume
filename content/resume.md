@@ -1,9 +1,9 @@
 # Алексей Назаров
 
-**Tech Lead — DevOps / Platform Engineer** · Kubernetes · GitOps · Helm · CI/CD
+**Head of Platform Engineering** · Kubernetes · GitOps · Helm · CI/CD
 
 Москва · на месте / гибрид · редкие командировки  
-📧 sysadm1989@gmail.com · 📱 +7 (917) 534-44-35 · 💬 Telegram: @alexnazarov89 · [Habr](https://habr.com/ru/users/sysadm1989/) · [LinkedIn](https://ru.linkedin.com/in/aleksey-nazarov-451593113)  
+📧 [sysadm1989@gmail.com](mailto:sysadm1989@gmail.com) · 📱 +7 (917) 534-44-35 · 💬 Telegram: @alexnazarov89 · [Habr](https://habr.com/ru/users/sysadm1989/) · [LinkedIn](https://ru.linkedin.com/in/aleksey-nazarov-451593113)  
 Гражданство: РФ · опыт: 17+ лет
 
 ---
@@ -18,9 +18,14 @@
 
 ---
 
+
+
 ## Ключевые навыки
 
+
+
 ### Kubernetes & Platform
+
 - **Администрирование Kubernetes** (ванильный, bare-metal / on-premise и **Deckhouse**): bootstrap, обновления control-plane/worker, сеть, storage, RBAC, аддоны (Cilium, Istio, Falco/Kyverno, MetalLB, cert-manager); Deckhouse: multitenancy-manager, Secrets Store CSI, admission-policy-engine, operator-trivy
 - Tenancy и политики: **Capsule**, Kyverno; runtime security
 - **Helm**: платформенные и продуктовые чарты, values по окружениям, canary (Istio VS/DR), **VPA**
@@ -37,19 +42,28 @@
 - **RBAC**: Keycloak / FreeIPA / LDAP / OIDC → Kubernetes, GitLab, Vault, AWX
 - Опыт написания оператора для Kubernetes
 
+
+
 ### CI/CD & Automation
+
 - GitLab / **GitLab CI Components**: единые шаблоны/компоненты (prepare → test → **Kaniko** → SCA → deploy Argo CD)
 - Сборка образов Kaniko; публикация в Nexus / Yandex Container Registry
 - Ansible / AWX, IaC; **Vault IaC** (KV mounts, policies, FreeIPA/LDAP/OIDC groups из state YAML)
 - HA PostgreSQL: **Patroni** + etcd + PostgreSQL
 - Python / Django (IDP: git flow, релиз-манифест), интеграция REST API
 
+
+
 ### Cloud & Infra
+
 - Yandex Cloud: Container Registry, **Object Storage** (IaC бакетов под сервисы платформы)
 - Linux (CentOS / Ubuntu / RHEL-подобные), **Docker**, **Podman** (rootful / rootless)
 - Виртуализация и bare-metal
 
+
+
 ### Практики
+
 - Единый **RBAC** и ролевой доступ в сервисы через MR
 - Проектирование HA / резервирование
 - Развитие IDP (портал разработчика): git flow, релиз-манифест
@@ -57,10 +71,33 @@
 
 ---
 
+
+
 ## Опыт
 
+
+
+### Head of Platform Engineering — ООО «Немеро»
+
+**Октябрь 2026 — н.в.** · Москва
+
+- Построение платформы с нуля за ~2 месяца: Kubernetes-кластеры, GitOps (**Argo CD**, app-of-apps), коммунальные сервисы и единый CI/CD для продуктовых команд.
+- **IaC кластеров** (Argo CD): **Capsule** tenants, quotas, **RBAC**, NetworkPolicy, **VPA**, **MetalLB**/NodePort, nodelocaldns, Headlamp, csi-s3, Reloader; документация по установке и обновлению кластеров.
+- **Vault + External Secrets Operator**: bootstrap кластера, LDAP auth, секреты в workloads, валидация конфигурации.
+- **Keycloak** как SSO-платформа: развёртывание Ansible, реплики, S3-бэкапы; Keycloak as code для продуктового контура.
+- Stateful-сервисы как код: **Nexus** (БД), Keycloak, Vault, декларативное управление через Git.
+- Единые **GitLab CI/CD Components** для команд.
+- **DevSecOps-стейджи в пайплайнах** как единый компонент: **Betterleaks** (secrets-скан), **Trivy** (FS + скан образов, CVE), **Semgrep** (SAST), **Sonar** (code quality); базовые образы сканеров с корпоративным CA, Trivy DB через внутренний mirror.
+- **DefectDojo** как платформенный сервис (Helm-чарт, добавлена аутентификация через Keycloak).
+- **ИИ-бот Telegram-бот для команд — ежечасный скан **DefectDojo**, триаж findings с учётом архитектуры (Kubernetes, Gateway/Traefik/Istio, DMZ nginx), автоматическое закрытие **ложных срабатываний** в Dojo, создание тикетов **Jira** по Critical/High, аудит действий;.
+- Разработка и внедрение **IDP** - портала разработчика: релизы и hotfix, **Temporal** (schedules, worker, Postgres persistence), синхронизация GitLab-тегов, релизный CI с тегированием из release-веток, UI.
+- Администрирование облаков: Yandex Cloud, ps.kz
+
+
+
 ### Руководитель направления DevOps и контейнеризации — ООО «Финтех-платформа»
-**Март 2025 — н.в.** · Москва
+
+**Март 2025 — Сентябрь 2026** · Москва
 
 - Внедрение **полной DevOps/GitOps-платформы под ключ**: Kubernetes, CI/CD, IaC, коммунальные сервисы и единые стандарты для продуктовых команд.
 - **Администрирование Kubernetes**: bootstrap и обновление кластеров, control-plane/worker, сеть (Cilium/Istio/MetalLB), storage, RBAC, аддоны; эксплуатация **ванильного Kubernetes** и **Deckhouse**.
@@ -86,7 +123,10 @@
 - Проектирование отказоустойчивых архитектур с высокой доступностью и резервированием.
 - Администрирование Yandex Cloud: Container Registry, **Object Storage** (бакеты под сервисы, IaC).
 
+
+
 ### Начальник отдела infra devops — АО «НСПК»
+
 **Январь 2016 — Март 2025** · Москва · [nspk.ru](https://www.nspk.ru) · [Habr: Kubernetes](https://habr.com/ru/companies/nspk/articles/668578/) · [Habr: lifecycle серверов](https://habr.com/ru/companies/nspk/articles/511062/)
 
 - Руководство отделом infra devops / развития инфраструктурных систем автоматизации (Мир Plat.Form): планирование, приоритизация, платформа и автоматизация для продуктовых команд.
@@ -104,7 +144,10 @@
   - **DitNet** — полный lifecycle ВМ по сегментам (10+ ЦОД, PCI-DSS): сбор артефактов VMware → заявка Jira → создание ВМ (**pyvmomi**) → Ansible + **Molecule** → оповещения; Celery; сбор фактов Ansible/SNMP, FreeIPA HBAC/sudo и AD-групп.
 - Стандартизация Ansible (идемпотентные роли), унификация артефактов VMware (900+ подсетей); CI приложений через GitLab CI / AWX.
 
+
+
 ### Системный администратор — ООО «Внешпромбанк»
+
 **Сентябрь 2011 — Декабрь 2015** · Москва
 
 - Работа в ЦОД с момента внедрения: коммутация, монтаж, настройка сетевого и серверного оборудования.
@@ -115,6 +158,8 @@
 - Соответствие PCI-DSS; FreeIPA; Kaspersky Security Center.
 
 ---
+
+
 
 ## Дополнительно обо мне
 
@@ -128,15 +173,20 @@
 
 ---
 
+
+
 ## Стек (кратко)
 
 `Kubernetes` `Deckhouse` `Helm` `Istio` `Cilium` `Capsule` `Tetragon` `cri-o` `Argo CD`  
 `GitLab CI` `Kaniko` `OpenTelemetry` `VictoriaMetrics` `VictoriaLogs` `Vector` `ELK`  
 `Ansible` `AWX` `Molecule` `Vault` `Keycloak` `FreeIPA` `Nexus` `Patroni` `Sentry`  
 `Qdrant` `SeaweedFS` `PowerDNS` `MetalLB` `cert-manager` `Linstor` `Kyverno` `Velero` `External Secrets` `Yandex Cloud`  
+`DefectDojo` `Trivy` `Semgrep` `Betterleaks` `Sonar`  
 `Docker` `Podman` `VMware` `Linux` `Python` `Django` `Kopf` `Bash`
 
 ---
+
+
 
 ## Образование
 
@@ -145,12 +195,16 @@
 
 ---
 
+
+
 ## Курсы и сертификаты
 
 - **2019** — Инвента / НСПК: RH300, RH342, RH442; RHCSA
 - **2010** — MCP, MCSA (Windows Server 2003); комплексная защита КИ; АПКШ «Континент»
 
 ---
+
+
 
 ## Публикации и выступления
 
@@ -160,12 +214,16 @@
 
 ---
 
+
+
 ## Языки
 
 - Русский — родной
 - Английский — B2 (средне-продвинутый)
 
 ---
+
+
 
 ## Как со мной работать
 
